@@ -14,7 +14,7 @@ from check_memprof import EXPECTED, validate_report
 def valid_report(case="interleaved"):
     peak, count = EXPECTED[case]
     return {
-        "format_version": 1, "complete": True, "num_devices": 1,
+        "format_version": 2, "complete": True, "num_devices": 1,
         "peak_total_bytes": peak, "current_total_bytes": 0, "live_allocations": 0,
         "devices": [{"device": 0, "peak_bytes": peak, "current_bytes": 0,
                      "managed_peak_bytes": 0, "managed_current_bytes": 0,
@@ -22,6 +22,10 @@ def valid_report(case="interleaved"):
                      "largest_failed_bytes": 0}],
         "host_pinned": {"peak_bytes": 0, "current_bytes": 0},
         "incomplete_reasons": [], "incomplete_reasons_dropped": 0,
+        "working_set": {"enabled": False, "metric": "unique_bytes_per_allocation_lifetime",
+                        "coverage_basis": "caller_reported", "completed_phases": 0,
+                        "peak_phase_device_bytes": 0, "invalid_phase_transitions": 0,
+                        "internal_errors": 0, "active_phase": None, "last_completed_phase": None},
         "anomalies": {"unknown_frees": 0, "invalid_args": 0,
                       "duplicate_allocs": 0, "null_allocs": 0, "internal_errors": 0},
     }
@@ -35,7 +39,7 @@ class CheckerTests(unittest.TestCase):
 
     def test_reject_wrong_or_missing_root_fields(self):
         changes = {"peak_total_bytes": 1, "current_total_bytes": 1,
-                   "live_allocations": 1, "complete": False, "format_version": 2,
+                   "live_allocations": 1, "complete": False, "format_version": 1,
                    "incomplete_reasons": [{"reason": "missing API", "count": 1}],
                    "incomplete_reasons_dropped": 1, "num_devices": 0}
         for key, value in changes.items():
@@ -58,6 +62,21 @@ class CheckerTests(unittest.TestCase):
                 report["devices"][0][key] += 1
                 with self.assertRaises(ValueError):
                     validate_report("interleaved", report)
+
+    def test_reject_measured_or_missing_working_set(self):
+        for key, value in (("enabled", True), ("completed_phases", 1),
+                           ("internal_errors", 1), ("active_phase", {}),
+                           ("last_completed_phase", {}), ("enabled", 0)):
+            with self.subTest(key=key, value=value):
+                report = valid_report()
+                report["working_set"][key] = value
+                with self.assertRaises(ValueError):
+                    validate_report("interleaved", report)
+        for key in valid_report()["working_set"]:
+            report = valid_report()
+            del report["working_set"][key]
+            with self.assertRaises(ValueError):
+                validate_report("interleaved", report)
 
     def test_reject_anomalies(self):
         for key in (*valid_report()["anomalies"], "future_anomaly"):

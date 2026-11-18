@@ -1,4 +1,4 @@
-"""Check a memprof format-version-1 JSON report against a known benchmark."""
+"""Check a memprof format-version-2 JSON report against an allocation benchmark."""
 import argparse
 import json
 from pathlib import Path
@@ -25,13 +25,29 @@ def expect(obj, key, expected, location="report"):
 def validate_report(case, report):
     """Raise ValueError on a missing field, wrong value, or wrong type."""
     peak, allocation_count = EXPECTED[case]
-    expect(report, "format_version", 1)
+    expect(report, "format_version", 2)
     expect(report, "complete", True)
     expect(report, "peak_total_bytes", peak)
     expect(report, "current_total_bytes", 0)
     expect(report, "live_allocations", 0)
     expect(report, "incomplete_reasons", [])
     expect(report, "incomplete_reasons_dropped", 0)
+
+    # These cases contain only allocation/free events, so phase measurement must
+    # remain disabled. A zero-byte measured phase would be a different claim.
+    working_set = report.get("working_set")
+    for key, expected in {
+        "enabled": False,
+        "metric": "unique_bytes_per_allocation_lifetime",
+        "coverage_basis": "caller_reported",
+        "completed_phases": 0,
+        "peak_phase_device_bytes": 0,
+        "invalid_phase_transitions": 0,
+        "internal_errors": 0,
+        "active_phase": None,
+        "last_completed_phase": None,
+    }.items():
+        expect(working_set, key, expected, "working_set")
 
     anomalies = report.get("anomalies")
     for name in ANOMALIES:
