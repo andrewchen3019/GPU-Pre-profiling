@@ -1,5 +1,9 @@
 # Phase and iteration working sets
 
+For a short explanation of the profiling approach, assumptions, and accuracy
+limits for all features, see the [profiler design](DESIGN.md). This guide focuses
+on phase API usage and implementation.
+
 ## Scope and definition
 
 The standalone profiler accepts allocation events and explicit access

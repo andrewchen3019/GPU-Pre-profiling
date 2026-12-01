@@ -7,6 +7,14 @@ reports each allocation, free, phase boundary, and accessed byte range. It does
 not intercept APIs, inspect kernel arguments, or measure hardware residency.
 There is currently no fakecuda integration.
 
+## Documentation
+
+- [Profiler design](DESIGN.md): the approach for each feature, assumptions,
+  accuracy limits, and design tradeoffs.
+- [Working-set guide](WORKING_SET.md): phase API usage, report schema,
+  implementation details, and validation commands.
+- [Public API](memprof.h) and [runnable phase example](examples/working_set.c).
+
 ## Usage
 
 ```bash
@@ -64,6 +72,9 @@ proof that every actual GPU access was observed. Read the
 report fields, error handling, implementation notes, testing, and limitations.
 
 ## What it tracks
+
+See the [profiler design](DESIGN.md) for the approach, assumptions, and accuracy
+limits behind these measurements.
 
 - **Per device:** current and peak bytes of device memory, current and peak
   managed memory, alloc/free counts, and failed allocations (count and the
