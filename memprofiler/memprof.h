@@ -5,9 +5,10 @@
  * fakecuda; the caller reports events.
  *
  * All functions except destruction may run concurrently; destroy only after
- * callers have stopped. Passing a NULL profiler is a no-op (queries and phase
- * boundaries return -1 or zeroed results). Bookkeeping errors in the event stream never
- * abort: they are counted and appear in the report as anomalies.
+ * callers have stopped. NULL-profiler events are no-ops; queries, boundaries,
+ * and writers follow their individual error/zero-output contracts below.
+ * Bookkeeping errors in the event stream never abort: they are counted and
+ * appear in the report as anomalies.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -27,7 +28,8 @@ typedef enum {
                               separately from device memory */
 } memprof_memory_kind;
 
-/* num_devices >= 0. Returns NULL on a negative count or out of memory. */
+/* num_devices >= 0. Returns NULL on a negative count, allocation failure,
+ * or mutex-initialization failure. */
 memprof_t *memprof_create(int num_devices);
 void memprof_destroy(memprof_t *m);
 
@@ -45,8 +47,9 @@ void memprof_free(memprof_t *m, const void *ptr);
 void memprof_alloc_failed(memprof_t *m, int device, size_t size);
 
 /* Marks the run as incomplete: some allocations were not reported (for
- * example, an unsupported allocation API was called), so peaks are lower
- * bounds. Repeated reasons are de-duplicated and counted. */
+ * example, an unsupported allocation API was called). The text report labels
+ * peaks as lower bounds, but this assumes otherwise correct events: missing
+ * frees or incorrect sizes can overcount. Reasons are de-duplicated and counted. */
 void memprof_mark_incomplete(memprof_t *m, const char *reason);
 
 /* ---- queries ---- */
@@ -73,10 +76,11 @@ typedef struct {
   uint64_t null_allocs;      /* alloc with ptr == NULL and size > 0; ignored */
   uint64_t internal_errors;  /* the profiler itself ran out of memory; marks the run incomplete */
 
-  int incomplete;            /* nonzero: peaks are lower bounds */
+  int incomplete;            /* nonzero: an allocation coverage gap or internal error was recorded */
 } memprof_summary;
 
-/* Returns 0, or -1 if the device index is out of range. */
+/* Returns 0, or -1 for NULL m/out or an out-of-range device.
+ * Unlike phase queries, leaves a non-NULL output unchanged on failure. */
 int memprof_get_device_stats(const memprof_t *m, int device, memprof_device_stats *out);
 void memprof_get_summary(const memprof_t *m, memprof_summary *out);
 
@@ -170,7 +174,8 @@ void memprof_get_working_set_summary(const memprof_t *m, memprof_working_set_sum
 
 /* ---- reports ---- */
 
-/* Each returns 0, or -1 on a write error. */
+/* Each returns 0, or -1 for NULL m/out or a write error.
+ * Callers own FILE lifetime; check fflush/fclose for deferred write errors. */
 int memprof_write_json(const memprof_t *m, FILE *out);
 int memprof_write_text(const memprof_t *m, FILE *out);
 

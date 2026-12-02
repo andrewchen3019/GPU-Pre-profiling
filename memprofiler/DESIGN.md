@@ -9,7 +9,9 @@ accuracy for the real workload depends on the events the caller supplies.
 ## Approach
 
 The caller reports allocations, frees, failed requests, phase boundaries, and
-accessed byte ranges. There is currently no automatic CUDA or fakecuda integration.
+accessed byte ranges. There is currently no automatic CUDA or fakecuda adapter
+for `memprofiler`. fakecuda has callback hooks and a separate example counter
+plugin, but neither feeds this library nor supplies accessed byte ranges.
 
 We maintain two structures:
 

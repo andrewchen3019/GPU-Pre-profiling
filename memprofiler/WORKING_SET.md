@@ -100,9 +100,9 @@ or device. Several profiler instances may have independent phases. Nesting and
 overlapping phases within one instance are unsupported. Begin/end do not imply
 any GPU synchronization or wait for application threads.
 
-The caller supplies a UTF-8 label of at most `MEMPROF_PHASE_LABEL_MAX` (127)
-bytes. A NULL label becomes the empty string. Labels are copied, never borrowed
-or silently truncated. Identical labels are allowed. IDs begin at 1 and increase
+For interoperable JSON, the caller supplies a UTF-8 label of at most
+`MEMPROF_PHASE_LABEL_MAX` (127) bytes. The library checks byte length, not UTF-8 validity. A NULL label becomes
+the empty string. Labels are copied, never borrowed or silently truncated. Identical labels are allowed. IDs begin at 1 and increase
 on each successful begin. The label bound permits safe value-copy query results
 without allocating or exposing pointers to internal storage.
 
@@ -307,24 +307,29 @@ and reasons without retaining allocation-range history. The now-empty active
 snapshot reuses the old completed phase's array.
 
 This deliberately uses eager cleanup rather than phase-ID-based lazy reset:
-boundaries cost O(hash-map capacity), but large vectors on persistent allocations
+end scans the hash-map capacity and clears per-device snapshot entries, but
+large vectors on persistent allocations
 do not remain allocated throughout later phases that never touch them. Both
 approaches are valid; eager cleanup makes storage release predictable here.
 
 ### Complexity and limits
 
-Let K be an allocation's current disjoint interval count, N the live allocation
-count, D the device count, and R the total retained interval capacity.
+Let K be an allocation's current disjoint interval count, H the hash-map
+capacity, D the device count, and R the total retained interval capacity.
 
 - Exact-base hash lookup is expected O(1).
 - An access scans/moves O(K) intervals in the worst case.
 - Contiguous/repeated accesses keep K small; adversarial scattered accesses may
   take quadratic total time as K grows across a phase.
-- Additional bookkeeping is O(N + D + R), plus up to 32 reason strings per
-  snapshot. It is independent of allocated GPU byte capacity.
-- End scans the hash-map capacity (which can exceed current N after prior growth)
-  and frees all range vectors. Allocation totals and live records persist.
-- Byte sums are checked for `size_t` overflow before commit. IDs cannot wrap:
+- Retained bookkeeping is O(H + D + R), plus up to 32 reason strings for
+  allocation coverage and 32 per phase snapshot. The hash table grows but never
+  shrinks, so H can reflect past allocation counts rather than current live
+  records. Storage is independent of allocated GPU byte capacity.
+- End scans H buckets, frees all range vectors, and clears D per-device entries
+  and the previous completed phase's reasons. Allocation totals and live records
+  persist.
+- Working-set byte sums are checked for `size_t` overflow before commit
+  (allocation totals are not). IDs cannot wrap:
   begin rejects after `UINT64_MAX` phases. Event/anomaly occurrence counters use
   `uint64_t`, consistent with the existing allocation counters.
 
@@ -360,8 +365,9 @@ devices, overflow, invalid lifecycle events, NULL/zero-device behavior, and
 shared-allocation concurrent accesses. A 30,000-operation deterministic randomized
 test compares against an independent byte-by-byte reference model. Test-only
 allocation failure injection exercises initial allocation, vector growth, and
-reason-storage failures plus recovery. The production archive does not export
-the injection hook.
+reason-storage failures plus recovery. Here “initial allocation” means the
+first interval vector, not profiler construction or allocation-map storage. The
+production archive does not export the injection hook.
 
 The report fixture is parsed by `tests/check_working_set_reports.py`, which
 checks active/completed snapshots, exact values and types, bounded reasons,
@@ -387,9 +393,16 @@ second phase and a 32 MiB maximum completed-phase working set. No GPU is needed.
 
 ## Future integration boundary
 
-A future CUDA or fakecuda adapter can translate known copies/sets into access
-events and provide explicit iteration boundaries. Kernels need trustworthy
-annotations or another access collector; this library cannot infer accesses
+fakecuda currently exposes [`events.h`](../fakecuda/events.h) callbacks for
+allocation, free, allocation failure, and launch events. Its
+[`example_counter` plugin](../fakecuda/plugins/example_counter.c), loaded via
+`FAKECUDA_PROFILERS`, maintains its own counters and does not call this library.
+The callbacks do not supply phase boundaries or accessed byte ranges; launch
+metadata alone cannot determine a working set. Host-pinned allocation/free
+helpers currently do not emit these callbacks.
+
+A future CUDA or fakecuda adapter must connect allocation events to `memprof_*`,
+translate known copies/sets into access events, and provide explicit iteration
+boundaries. Kernels need trustworthy annotations or another access collector; this library cannot infer accesses
 from allocations alone. Such an adapter should use the existing completeness
-API for unsupported paths. No adapter, runtime wrapper, or fakecuda build file
-is changed by this implementation.
+API for unsupported paths. No such adapter is included in this repository.

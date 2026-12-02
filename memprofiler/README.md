@@ -5,7 +5,10 @@ explicitly annotated **working set size per phase or iteration**.
 It is a standalone C library with no dependency on CUDA or fakecuda: the caller
 reports each allocation, free, phase boundary, and accessed byte range. It does
 not intercept APIs, inspect kernel arguments, or measure hardware residency.
-There is currently no fakecuda integration.
+There is currently no adapter connecting fakecuda to this library. fakecuda now
+provides allocation/free/failure and launch callbacks plus an independent
+[`example_counter` plugin](../fakecuda/plugins/example_counter.c); that plugin
+does not call `memprof_*` or measure phase working sets.
 
 ## Documentation
 
@@ -17,6 +20,10 @@ There is currently no fakecuda integration.
 
 ## Usage
 
+Run from `memprofiler/` with a C11 compiler, `make`, and POSIX threads. Python 3
+is needed for the JSON checks; `make test` skips those checks if it is absent.
+No CUDA toolkit or GPU is required.
+
 ```bash
 make         # build/libmemprof.a
 make test    # unit tests + JSON validity check of an example report
@@ -27,7 +34,9 @@ make benchmark # CPU overhead of disabled, repeated, and fragmented accesses
 ```c
 #include "memprof.h"
 
+/* Sketch: num_devices, device, ptr, and size come from the caller. */
 memprof_t *m = memprof_create(num_devices);
+if (!m) { /* handle construction failure before reporting events */ }
 memprof_alloc(m, device, ptr, size, MEMPROF_DEVICE);   // after a successful allocation
 memprof_free(m, ptr);                                   // after a successful free
 memprof_alloc_failed(m, device, size);                  // allocator returned OOM
@@ -38,7 +47,9 @@ memprof_write_text(m, stderr);
 memprof_destroy(m);
 ```
 
-Link with `build/libmemprof.a -pthread`. All functions are thread-safe.
+Link with `build/libmemprof.a -pthread`. Events, queries, and reports are
+serialized by a mutex per profiler. Check construction and report return values
+in production; the sketch above omits full error handling.
 Destroy the profiler only after all users have stopped calling it.
 
 ## Working set size
@@ -86,13 +97,20 @@ limits behind these measurements.
   memory kind; access counters and coverage status; maximum combined device
   footprint among completed phases.
 - **Incomplete runs:** `memprof_mark_incomplete` records why some allocations
-  weren't seen. The report then says peaks are lower bounds.
+  weren't seen. The text report labels peaks as lower bounds, but that label
+  assumes otherwise correct events: missed frees or incorrect sizes can also
+  cause overcounting. Incompleteness alone is not a lower-bound guarantee.
 - **Anomalies** (counted and reported; the profiled job never aborts):
   - `unknown_frees`: a pointer that isn't live was freed, including double frees.
   - `invalid_args`: out-of-range device or unknown kind. The event is ignored.
   - `duplicate_allocs`: a pointer that is already live was allocated again.
     The old allocation is treated as freed and replaced by the new one.
   - `null_allocs`: `ptr == NULL` with `size > 0`. The event is ignored.
+  - `internal_errors`: allocation bookkeeping or allocation-reason storage
+    failed. This marks allocation coverage incomplete.
+
+  The other allocation anomaly counters do not by themselves mark root
+  `complete` false. Inspect both coverage and anomaly fields.
 
   `alloc(NULL, 0)` and `free(NULL)` are no-ops, matching CUDA.
 
@@ -101,7 +119,7 @@ pointer, the same as `cudaFree`.
 
 ## Report formats
 
-`memprof_write_text`:
+`memprof_write_text` (allocation-only example):
 
 ```
 memprof: 3 devices, combined peak 38.0 GiB  [INCOMPLETE: peaks are lower bounds]
@@ -113,6 +131,7 @@ memprof: 3 devices, combined peak 38.0 GiB  [INCOMPLETE: peaks are lower bounds]
   host pinned: peak 2.0 GiB, current 2.0 GiB
   incomplete: cudaMallocAsync (x1)
   anomalies: 1 unknown frees, 0 invalid args, 0 duplicate allocs, 0 null allocs
+  working set: not measured; 0 completed phases, maximum completed device footprint 0 B
 ```
 
 `memprof_write_json` produces format-version-2 JSON with exact byte counts. The
